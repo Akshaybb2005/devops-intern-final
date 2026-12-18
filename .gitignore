@@ -1,0 +1,15 @@
+# IDE metadata
+.idea/
+.vscode/
+*.iml
+# OS / editor noise
+.DS_Store
+*.swp
+# Local secrets & state
+.env
+*.pem
+*.key
+*.tfstate*
+# Local build output
+*.tar
+/tmp/
