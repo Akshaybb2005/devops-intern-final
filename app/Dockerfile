@@ -10,8 +10,10 @@ COPY index.html  /usr/share/nginx/html/index.html
 
 # Inject the build identifier into the page and the X-Build-SHA header
 USER root
-RUN escaped_sha=$(printf '%s' "${BUILD_SHA}" | sed 's/[&/\]/\\&/g') \
-    && sed -i "s/__BUILD_SHA__/${escaped_sha}/g" /usr/share/nginx/html/index.html /etc/nginx/nginx.conf
+RUN awk -v sha="${BUILD_SHA}" '{gsub(/__BUILD_SHA__/, sha); print}' /usr/share/nginx/html/index.html > /tmp/index.html.tmp \
+    && mv /tmp/index.html.tmp /usr/share/nginx/html/index.html \
+    && awk -v sha="${BUILD_SHA}" '{gsub(/__BUILD_SHA__/, sha); print}' /etc/nginx/nginx.conf > /tmp/nginx.conf.tmp \
+    && mv /tmp/nginx.conf.tmp /etc/nginx/nginx.conf
 USER 101
 
 EXPOSE 8080
