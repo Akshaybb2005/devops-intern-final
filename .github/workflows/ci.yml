@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Least privilege by default; only the publish job is elevated.
+permissions:
+  contents: read
+
+env:
+  IMAGE_NAME: devops-intern-final
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: ShellCheck
+        run: shellcheck scripts/*.sh
+      - name: Hadolint
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: app/Dockerfile
+
+  build:
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image (BUILD_SHA=${{ github.sha }})
+        uses: docker/build-push-action@v6
+        with:
+          context: app
+          build-args: BUILD_SHA=${{ github.sha }}
+          tags: ${{ env.IMAGE_NAME }}:${{ github.sha }}
+          outputs: type=docker,dest=/tmp/image.tar
+      - name: Show image size
+        run: |
+          docker load -i /tmp/image.tar
+          docker images "${IMAGE_NAME}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image
+          path: /tmp/image.tar
+          retention-days: 1
+
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: image
+          path: /tmp
+      - name: Load and start container
+        run: |
+          docker load -i /tmp/image.tar
+          docker run -d --name app -p 8080:8080 "${IMAGE_NAME}:${{ github.sha }}"
+      - name: Wait for readiness and run healthcheck (fails the job on non-200)
+        run: |
+          RETRIES=15 DELAY=2 ./scripts/healthcheck.sh http://localhost:8080/healthz
+          ./scripts/healthcheck.sh http://localhost:8080/
+      - name: Container logs on failure
+        if: failure()
+        run: docker logs app
+      - name: Remove test container
+        if: always()
+        run: docker rm -f app || true
+
+  publish:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: image
+          path: /tmp
+      - name: Log in to GHCR with the ephemeral GITHUB_TOKEN
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push the exact image that passed the tests
+        run: |
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker load -i /tmp/image.tar
+          docker tag "${IMAGE_NAME}:${{ github.sha }}" "${repo}:${{ github.sha }}"
+          docker tag "${IMAGE_NAME}:${{ github.sha }}" "${repo}:latest"
+          docker push "${repo}:${{ github.sha }}"
+          docker push "${repo}:latest"
